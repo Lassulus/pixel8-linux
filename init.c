@@ -1,0 +1,304 @@
+/*
+ * Custom init for Google Pixel 8 (shiba) - Minimal Linux with USB serial console
+ *
+ * This replaces the stock Android init as PID 1. It:
+ * 1. Mounts essential filesystems (proc, sys, dev, configfs, tmpfs)
+ * 2. Disables SELinux enforcement (required for configfs gadget operations)
+ * 3. Parses kernel cmdline for module parameters (AOSP-compatible)
+ * 4. Loads all vendor kernel modules via multi-pass finit_module
+ * 5. Feeds the hardware watchdog (s3c2410_wdt) to prevent reboot
+ * 6. Configures USB gadget ACM serial via configfs
+ * 7. Creates /dev/ttyGS0 (devtmpfs doesn't auto-create it)
+ * 8. Spawns a busybox shell on the gadget serial port
+ *
+ * The host sees /dev/ttyACM0 and can connect with:
+ *   picocom /dev/ttyACM0
+ *
+ * Build: aarch64-unknown-linux-musl-gcc -static -Os -o init init.c
+ */
+
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <dirent.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <sys/ioctl.h>
+#include <sys/sysmacros.h>
+
+/* --- Watchdog --- */
+static int wd_fd = -1;
+
+static void feed_watchdog(void) {
+    if (wd_fd < 0)
+        wd_fd = open("/dev/watchdog", O_WRONLY);
+    if (wd_fd >= 0)
+        write(wd_fd, "1", 1);
+}
+
+/* --- Sysfs/file helpers --- */
+static int write_file(const char *path, const char *val) {
+    int fd = open(path, O_WRONLY);
+    if (fd < 0) return -1;
+    write(fd, val, strlen(val));
+    close(fd);
+    return 0;
+}
+
+/* --- Kernel cmdline module option parsing --- */
+/* AOSP-compatible: parses "modname.param=value" from /proc/cmdline */
+#define MAX_MODS 256
+static char cmdline_buf[4096];
+static char mod_opts[MAX_MODS][256]; /* [0..127] = name, [128..255] = options */
+static int n_mods = 0;
+
+static void parse_cmdline(void) {
+    int fd = open("/proc/cmdline", O_RDONLY);
+    if (fd < 0) return;
+    int n = read(fd, cmdline_buf, sizeof(cmdline_buf) - 1);
+    close(fd);
+    if (n <= 0) return;
+    cmdline_buf[n] = 0;
+
+    char buf[4096];
+    memcpy(buf, cmdline_buf, n + 1);
+    char *tok = strtok(buf, " \t\n");
+    while (tok) {
+        char *dot = strchr(tok, '.');
+        char *eq = dot ? strchr(dot, '=') : NULL;
+        if (dot && eq && dot < eq && dot != tok) {
+            int ml = dot - tok;
+            char modname[128];
+            if (ml < 128) {
+                memcpy(modname, tok, ml);
+                modname[ml] = 0;
+                /* Canonicalize: replace - with _ */
+                for (int i = 0; i < ml; i++)
+                    if (modname[i] == '-') modname[i] = '_';
+
+                char *param_val = dot + 1; /* "param=value" */
+
+                /* Find or create entry for this module */
+                int idx = -1;
+                for (int i = 0; i < n_mods; i++)
+                    if (strcmp(mod_opts[i], modname) == 0) { idx = i; break; }
+                if (idx < 0 && n_mods < MAX_MODS) {
+                    idx = n_mods++;
+                    strcpy(mod_opts[idx], modname);
+                    mod_opts[idx][128] = 0;
+                }
+                if (idx >= 0) {
+                    char *opts = &mod_opts[idx][128];
+                    int ol = strlen(opts);
+                    if (ol > 0 && ol < 126) { opts[ol] = ' '; ol++; }
+                    int pl = strlen(param_val);
+                    if (ol + pl < 127) { memcpy(opts + ol, param_val, pl); opts[ol + pl] = 0; }
+                }
+            }
+        }
+        tok = strtok(NULL, " \t\n");
+    }
+}
+
+static const char *get_mod_opts(const char *filename) {
+    char canon[128];
+    int l = strlen(filename);
+    if (l > 3 && strcmp(filename + l - 3, ".ko") == 0) l -= 3;
+    if (l > 127) l = 127;
+    for (int i = 0; i < l; i++)
+        canon[i] = (filename[i] == '-') ? '_' : filename[i];
+    canon[l] = 0;
+
+    for (int i = 0; i < n_mods; i++)
+        if (strcmp(mod_opts[i], canon) == 0)
+            return &mod_opts[i][128];
+    return "";
+}
+
+/* --- UDC discovery --- */
+static int find_udc(char *buf, int sz) {
+    DIR *d = opendir("/sys/class/udc");
+    if (!d) return -1;
+    struct dirent *e;
+    while ((e = readdir(d)))
+        if (e->d_name[0] != '.') {
+            snprintf(buf, sz, "%s", e->d_name);
+            closedir(d);
+            return 0;
+        }
+    closedir(d);
+    return -1;
+}
+
+/* --- Find ttyGS major number from /proc/tty/drivers --- */
+static int find_ttyGS_major(void) {
+    int fd = open("/proc/tty/drivers", O_RDONLY);
+    if (fd < 0) return -1;
+    char buf[4096];
+    int n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return -1;
+    buf[n] = 0;
+
+    char *line = buf;
+    while (line && *line) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        if (strstr(line, "ttyGS") || strstr(line, "g_serial")) {
+            /* Format: "g_serial             /dev/ttyGS    508 0-7 serial" */
+            char *p = strstr(line, "/dev/");
+            if (p) {
+                p = strchr(p, ' ');
+                while (p && *p == ' ') p++;
+                if (p) return atoi(p);
+            }
+        }
+        if (nl) *nl = '\n';
+        line = nl ? nl + 1 : NULL;
+    }
+    return -1;
+}
+
+int main(void) {
+    /* Mount essential filesystems */
+    mkdir("/proc", 0755);
+    mkdir("/sys", 0755);
+    mkdir("/dev", 0755);
+    mkdir("/dev/pts", 0755);
+    mkdir("/config", 0755);
+    mkdir("/tmp", 0755);
+
+    mount("proc", "/proc", "proc", 0, "");
+    mount("sysfs", "/sys", "sysfs", 0, "");
+    mount("devtmpfs", "/dev", "devtmpfs", 0, "");
+    mount("devpts", "/dev/pts", "devpts", 0, "newinstance,ptmxmode=0666");
+    mount("configfs", "/config", "configfs", 0, "");
+    mount("tmpfs", "/tmp", "tmpfs", 0, "");
+
+    /* Disable SELinux — required for configfs gadget operations */
+    mount("selinuxfs", "/sys/fs/selinux", "selinuxfs", 0, "");
+    write_file("/sys/fs/selinux/enforce", "0");
+
+    /* Parse kernel cmdline for module options */
+    parse_cmdline();
+
+    /* Load all vendor kernel modules (multi-pass for dependency ordering) */
+    int fd = open("/lib/modules/modules.load", O_RDONLY);
+    if (fd >= 0) {
+        char buf[32768];
+        int n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n > 0) {
+            buf[n] = 0;
+            for (int pass = 0; pass < 5; pass++) {
+                int loaded = 0;
+                char *line = buf;
+                while (line && *line) {
+                    char *nl = strchr(line, '\n');
+                    if (nl) *nl = 0;
+                    if (*line && *line != '#') {
+                        char path[256];
+                        snprintf(path, sizeof(path), "/lib/modules/%s", line);
+                        int mfd = open(path, O_RDONLY);
+                        if (mfd >= 0) {
+                            const char *opts = get_mod_opts(line);
+                            if (syscall(SYS_finit_module, mfd, opts, 0) == 0)
+                                loaded++;
+                            close(mfd);
+                        }
+                        feed_watchdog();
+                    }
+                    if (nl) *nl = '\n';
+                    line = nl ? nl + 1 : NULL;
+                }
+                if (loaded == 0) break;
+            }
+        }
+    }
+    feed_watchdog();
+
+    /* Wait for UDC (USB Device Controller) to appear */
+    char udc[64] = {0};
+    for (int t = 0; t < 30; t++) {
+        if (!udc[0]) find_udc(udc, sizeof(udc));
+        feed_watchdog();
+        sleep(1);
+    }
+
+    /* Configure USB gadget ACM serial via configfs */
+    if (udc[0]) {
+        mkdir("/config/usb_gadget/g1", 0770);
+        write_file("/config/usb_gadget/g1/idVendor", "0x18d1");
+        write_file("/config/usb_gadget/g1/idProduct", "0x4ee7");
+        mkdir("/config/usb_gadget/g1/strings/0x409", 0770);
+        write_file("/config/usb_gadget/g1/strings/0x409/manufacturer", "Pixel8Linux");
+        write_file("/config/usb_gadget/g1/strings/0x409/product", "SerialConsole");
+        mkdir("/config/usb_gadget/g1/configs/b.1", 0770);
+        write_file("/config/usb_gadget/g1/configs/b.1/MaxPower", "900");
+        mkdir("/config/usb_gadget/g1/configs/b.1/strings/0x409", 0770);
+        mkdir("/config/usb_gadget/g1/functions/acm.usb0", 0770);
+        symlink("/config/usb_gadget/g1/functions/acm.usb0",
+                "/config/usb_gadget/g1/configs/b.1/f1");
+
+        /* Create /dev/ttyGS0 manually — devtmpfs doesn't auto-create it */
+        int gs_major = find_ttyGS_major();
+        if (gs_major > 0)
+            mknod("/dev/ttyGS0", S_IFCHR | 0666, makedev(gs_major, 0));
+
+        /* Bind gadget to UDC */
+        write_file("/config/usb_gadget/g1/UDC", udc);
+    }
+
+    sleep(3);
+    feed_watchdog();
+
+    /* Write welcome banner */
+    int tty = open("/dev/ttyGS0", O_RDWR | O_NOCTTY);
+    if (tty >= 0) {
+        char msg[256];
+        int l = snprintf(msg, sizeof(msg),
+            "\r\n=== Pixel 8 Linux ===\r\n"
+            "UDC: %s  ttyGS major: %d\r\n\r\n", udc, find_ttyGS_major());
+        write(tty, msg, l);
+        close(tty);
+    }
+
+    /* Spawn shell on ttyGS0, respawning on exit */
+    while (1) {
+        feed_watchdog();
+        tty = open("/dev/ttyGS0", O_RDWR);
+        if (tty < 0) { sleep(1); continue; }
+
+        pid_t p = fork();
+        if (p == 0) {
+            setsid();
+            ioctl(tty, 0x540E, 1); /* TIOCSCTTY */
+            dup2(tty, 0);
+            dup2(tty, 1);
+            dup2(tty, 2);
+            if (tty > 2) close(tty);
+
+            setenv("PATH", "/bin:/sbin:/system/bin", 1);
+            setenv("HOME", "/tmp", 1);
+            setenv("TERM", "vt100", 1);
+
+            char *argv[] = {"/bin/sh", NULL};
+            execv("/bin/sh", argv);
+            _exit(1);
+        }
+        close(tty);
+
+        /* Wait for shell process, feeding watchdog meanwhile */
+        int status;
+        while (waitpid(p, &status, WNOHANG) == 0) {
+            feed_watchdog();
+            sleep(1);
+        }
+    }
+}
