@@ -1,5 +1,5 @@
 {
-  description = "Minimal Linux on Pixel 8 — root shell over USB-C serial";
+  description = "NixOS on Pixel 8 — boot via USB-C serial/network";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -24,6 +24,10 @@
         flash = pkgs.callPackage ./flash.nix { };
         default = pkgs.callPackage ./boot-img.nix { };
       });
+
+      nixosConfigurations.pixel8 = nixpkgs.lib.nixosSystem {
+        modules = [ ./nixos.nix ];
+      };
 
       apps = forAllSystems (system: {
         flash = {

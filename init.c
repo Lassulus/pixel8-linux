@@ -273,29 +273,117 @@ int main(void) {
      * and won't report modes until we trigger a detect cycle */
     write_file("/sys/class/drm/card0-DSI-1/status", "detect");
 
-    /* Launch showlogo in background */
-    {
-        pid_t logo_pid = fork();
-        if (logo_pid == 0) {
-            char *argv[] = {"/bin/showlogo", NULL};
-            execv("/bin/showlogo", argv);
-            _exit(1);
-        }
+    feed_watchdog();
+
+    /* Create block device node for userdata partition */
+    mknod("/dev/sda34", S_IFBLK | 0660, makedev(259, 18));
+
+    /* Mount root filesystem (userdata partition with NixOS) */
+    mkdir("/mnt", 0755);
+    if (mount("/dev/sda34", "/mnt", "ext2", 0, "") != 0) {
+        /* If NixOS root fails, fall back to busybox shell */
+        goto fallback;
     }
 
-    sleep(3);
+    /* Check if NixOS system store paths exist.
+     * The profile symlink is absolute (/nix/store/...) so we can't follow it
+     * from the initramfs. Check the store directory directly instead. */
+    {
+        DIR *d = opendir("/mnt/nix/store");
+        if (!d) goto fallback;
+        int found = 0;
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (strstr(e->d_name, "nixos-system-")) { found = 1; break; }
+        }
+        closedir(d);
+        if (!found) goto fallback;
+    }
+
+    /* Trace output to /dev/kmsg (kernel log) for debugging */
+    int kmsg = open("/dev/kmsg", O_WRONLY);
+    #define TRACE(msg) do { if (kmsg >= 0) write(kmsg, "<6>pixel8-init: " msg "\n", sizeof("<6>pixel8-init: " msg "\n")-1); } while(0)
+
+    TRACE("starting switch_root");
+
+    /* Prepare for switch_root to NixOS */
+    mkdir("/mnt/proc", 0755);
+    mkdir("/mnt/sys", 0755);
+    mkdir("/mnt/dev", 0755);
+    mkdir("/mnt/dev/pts", 0755);
+    mkdir("/mnt/dev/dri", 0755);
+    mkdir("/mnt/config", 0755);
+    mkdir("/mnt/tmp", 0755);
+    mkdir("/mnt/run", 0755);
+
+    mount("/proc", "/mnt/proc", NULL, MS_MOVE, NULL);
+    mount("/sys", "/mnt/sys", NULL, MS_MOVE, NULL);
+    mount("/dev", "/mnt/dev", NULL, MS_BIND, NULL);  /* devtmpfs can't MS_MOVE */
+    mount("/dev/pts", "/mnt/dev/pts", NULL, MS_BIND, NULL);
+    mount("/config", "/mnt/config", NULL, MS_MOVE, NULL);
+    mount("/tmp", "/mnt/tmp", NULL, MS_MOVE, NULL);
+
+    TRACE("mounts moved");
+
+    /* /run/current-system symlink needed by NixOS init */
+    symlink("/nix/var/nix/profiles/system", "/mnt/run/current-system");
+
     feed_watchdog();
+
+    /* switch_root for initramfs/rootfs */
+    chdir("/mnt");
+    if (mount("/mnt", "/", NULL, MS_MOVE, NULL) != 0)
+        TRACE("MS_MOVE failed!");
+    chroot(".");
+    chdir("/");
+
+    TRACE("chroot done");
+
+    /* Set up NixOS environment and exec systemd */
+    {
+        mkdir("/etc", 0755);
+        mkdir("/etc/nixos", 0755);
+        mkdir("/tmp", 01777);
+        mkdir("/run", 0755);
+        symlink("/nix/var/nix/profiles/system", "/run/current-system");
+        symlink("/nix/var/nix/profiles/system", "/run/booted-system");
+
+        TRACE("exec systemd");
+
+        char *argv[] = {"/run/current-system/systemd/lib/systemd/systemd",
+                        "--crash-shell", NULL};
+        char *envp[] = {
+            "PATH=/run/current-system/sw/bin",
+            "HOME=/root",
+            "TERM=linux",
+            NULL
+        };
+        execve(argv[0], argv, envp);
+
+        TRACE("systemd exec FAILED, trying NixOS init");
+
+        /* If systemd exec fails, try the NixOS init script */
+        char *argv2[] = {"/nix/var/nix/profiles/system/init", NULL};
+        execve(argv2[0], argv2, envp);
+
+        TRACE("ALL EXEC FAILED");
+    }
+
+    /* If exec fails, fall through to fallback */
+fallback:
+    /* Fallback: USB serial console + dropbear SSH (original behavior) */
+    feed_watchdog();
+
+    sleep(3);
 
     /* Configure USB network interface */
     {
-        /* Wait for usb0 interface to appear */
         for (int t = 0; t < 10; t++) {
             struct stat st;
             if (stat("/sys/class/net/usb0", &st) == 0) break;
             feed_watchdog();
             sleep(1);
         }
-        /* Bring up usb0 with a link-local IP */
         pid_t net = fork();
         if (net == 0) {
             char *argv[] = {"/bin/ifconfig", "usb0", "172.16.42.1",
@@ -310,7 +398,6 @@ int main(void) {
     /* Start dropbear SSH server */
     mkdir("/etc/dropbear", 0700);
     mkdir("/root", 0700);
-    /* Generate host keys if they don't exist */
     {
         struct stat st;
         if (stat("/etc/dropbear/dropbear_ed25519_host_key", &st) != 0) {
@@ -324,13 +411,12 @@ int main(void) {
             waitpid(kg, NULL, 0);
         }
     }
-    /* Launch dropbear: allow root login, no password required */
     {
         pid_t ssh = fork();
         if (ssh == 0) {
             char *argv[] = {"/bin/dropbear", "-F", "-E", "-B",
                             "-r", "/etc/dropbear/dropbear_ed25519_host_key",
-                            "-p", "172.16.42.1:22", NULL};
+                            "-p", "22", NULL};
             execv("/bin/dropbear", argv);
             _exit(1);
         }
@@ -342,8 +428,9 @@ int main(void) {
     if (tty >= 0) {
         char msg[256];
         int l = snprintf(msg, sizeof(msg),
-            "\r\n=== Pixel 8 Linux ===\r\n"
-            "UDC: %s  ttyGS major: %d\r\n\r\n", udc, find_ttyGS_major());
+            "\r\n=== Pixel 8 Linux (fallback) ===\r\n"
+            "UDC: %s  ttyGS major: %d\r\n"
+            "NixOS boot failed, busybox shell\r\n\r\n", udc, find_ttyGS_major());
         write(tty, msg, l);
         close(tty);
     }
@@ -373,7 +460,6 @@ int main(void) {
         }
         close(tty);
 
-        /* Wait for shell process, feeding watchdog meanwhile */
         int status;
         while (waitpid(p, &status, WNOHANG) == 0) {
             feed_watchdog();
