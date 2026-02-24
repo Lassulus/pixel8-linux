@@ -255,6 +255,26 @@ int main(void) {
         write_file("/config/usb_gadget/g1/UDC", udc);
     }
 
+    /* Create DRM device nodes (devtmpfs doesn't auto-create these either) */
+    mkdir("/dev/dri", 0755);
+    mknod("/dev/dri/card0", S_IFCHR | 0666, makedev(226, 0));
+    mknod("/dev/dri/renderD128", S_IFCHR | 0666, makedev(226, 128));
+    mount("debugfs", "/sys/kernel/debug", "debugfs", 0, "");
+
+    /* Force DRM connector detect — panel is in HANDOFF state from bootloader
+     * and won't report modes until we trigger a detect cycle */
+    write_file("/sys/class/drm/card0-DSI-1/status", "detect");
+
+    /* Launch showlogo in background */
+    {
+        pid_t logo_pid = fork();
+        if (logo_pid == 0) {
+            char *argv[] = {"/bin/showlogo", NULL};
+            execv("/bin/showlogo", argv);
+            _exit(1);
+        }
+    }
+
     sleep(3);
     feed_watchdog();
 

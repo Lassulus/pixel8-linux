@@ -22,14 +22,17 @@ in
 stdenvNoCC.mkDerivation {
   name = "pixel8-initramfs";
 
-  src = ./init.c;
   dontUnpack = true;
 
   nativeBuildInputs = [ cpio lz4 cc ];
 
   buildPhase = ''
     # Cross-compile our static init binary
-    aarch64-unknown-linux-musl-gcc -static -Os -o init $src
+    aarch64-unknown-linux-musl-gcc -static -Os -o init ${./init.c}
+
+    # Cross-compile showlogo and reboot-to-bootloader helper
+    aarch64-unknown-linux-musl-gcc -static -Os -lm -o showlogo ${./showlogo.c}
+    aarch64-unknown-linux-musl-gcc -static -Os -o reboot-bootloader ${./reboot_bl.c}
 
     # Create overlay directory structure
     mkdir -p overlay/bin
@@ -41,6 +44,14 @@ stdenvNoCC.mkDerivation {
     # Static busybox provides /bin/sh and standard utilities
     cp ${busybox}/bin/busybox overlay/bin/busybox
     chmod 755 overlay/bin/busybox
+
+    # Display logo binary
+    cp showlogo overlay/bin/showlogo
+    chmod 755 overlay/bin/showlogo
+
+    # Reboot to bootloader/fastboot
+    cp reboot-bootloader overlay/bin/reboot-bootloader
+    chmod 755 overlay/bin/reboot-bootloader
 
     # Create symlinks for common commands
     for cmd in sh ls cat cp mv rm mkdir mount umount dmesg ps id \
