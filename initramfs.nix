@@ -17,6 +17,7 @@
 let
   aarch64 = pkgsCross.aarch64-multiplatform;
   busybox = aarch64.pkgsStatic.busybox;
+  dropbear = aarch64.pkgsStatic.dropbear;
   cc = aarch64.pkgsStatic.stdenv.cc;
 in
 stdenvNoCC.mkDerivation {
@@ -53,6 +54,11 @@ stdenvNoCC.mkDerivation {
     cp reboot-bootloader overlay/bin/reboot-bootloader
     chmod 755 overlay/bin/reboot-bootloader
 
+    # Dropbear SSH server
+    cp ${dropbear}/bin/dropbear overlay/bin/dropbear
+    cp ${dropbear}/bin/dropbearkey overlay/bin/dropbearkey
+    chmod 755 overlay/bin/dropbear overlay/bin/dropbearkey
+
     # Create symlinks for common commands
     for cmd in sh ls cat cp mv rm mkdir mount umount dmesg ps id \
                uname echo grep find lsmod mknod vi free df top kill \
@@ -60,6 +66,15 @@ stdenvNoCC.mkDerivation {
                ifconfig ip ping wget chmod chown ln dd stty; do
       ln -s busybox overlay/bin/$cmd
     done
+
+    # System files needed for SSH login
+    mkdir -p overlay/etc overlay/root/.ssh overlay/var/run
+    echo 'root::0:0:root:/root:/bin/sh' > overlay/etc/passwd
+    echo 'root:x:0:' > overlay/etc/group
+    echo '/bin/sh' > overlay/etc/shells
+    touch overlay/root/.ssh/authorized_keys
+    chmod 700 overlay/root overlay/root/.ssh
+    chmod 600 overlay/root/.ssh/authorized_keys
 
     # Create CPIO archive (overlay only, concatenated with stock ramdisk later)
     (cd overlay && find . | sort | cpio -o -H newc --quiet) > overlay.cpio

@@ -231,20 +231,27 @@ int main(void) {
         sleep(1);
     }
 
-    /* Configure USB gadget ACM serial via configfs */
+    /* Configure USB gadget: ACM serial + NCM network */
     if (udc[0]) {
         mkdir("/config/usb_gadget/g1", 0770);
         write_file("/config/usb_gadget/g1/idVendor", "0x18d1");
         write_file("/config/usb_gadget/g1/idProduct", "0x4ee7");
         mkdir("/config/usb_gadget/g1/strings/0x409", 0770);
         write_file("/config/usb_gadget/g1/strings/0x409/manufacturer", "Pixel8Linux");
-        write_file("/config/usb_gadget/g1/strings/0x409/product", "SerialConsole");
+        write_file("/config/usb_gadget/g1/strings/0x409/product", "Pixel8");
         mkdir("/config/usb_gadget/g1/configs/b.1", 0770);
         write_file("/config/usb_gadget/g1/configs/b.1/MaxPower", "900");
         mkdir("/config/usb_gadget/g1/configs/b.1/strings/0x409", 0770);
+
+        /* ACM serial function */
         mkdir("/config/usb_gadget/g1/functions/acm.usb0", 0770);
         symlink("/config/usb_gadget/g1/functions/acm.usb0",
                 "/config/usb_gadget/g1/configs/b.1/f1");
+
+        /* NCM network function (USB Ethernet) */
+        mkdir("/config/usb_gadget/g1/functions/ncm.usb0", 0770);
+        symlink("/config/usb_gadget/g1/functions/ncm.usb0",
+                "/config/usb_gadget/g1/configs/b.1/f2");
 
         /* Create /dev/ttyGS0 manually — devtmpfs doesn't auto-create it */
         int gs_major = find_ttyGS_major();
@@ -276,6 +283,57 @@ int main(void) {
     }
 
     sleep(3);
+    feed_watchdog();
+
+    /* Configure USB network interface */
+    {
+        /* Wait for usb0 interface to appear */
+        for (int t = 0; t < 10; t++) {
+            struct stat st;
+            if (stat("/sys/class/net/usb0", &st) == 0) break;
+            feed_watchdog();
+            sleep(1);
+        }
+        /* Bring up usb0 with a link-local IP */
+        pid_t net = fork();
+        if (net == 0) {
+            char *argv[] = {"/bin/ifconfig", "usb0", "172.16.42.1",
+                            "netmask", "255.255.255.0", "up", NULL};
+            execv("/bin/ifconfig", argv);
+            _exit(1);
+        }
+        waitpid(net, NULL, 0);
+    }
+    feed_watchdog();
+
+    /* Start dropbear SSH server */
+    mkdir("/etc/dropbear", 0700);
+    mkdir("/root", 0700);
+    /* Generate host keys if they don't exist */
+    {
+        struct stat st;
+        if (stat("/etc/dropbear/dropbear_ed25519_host_key", &st) != 0) {
+            pid_t kg = fork();
+            if (kg == 0) {
+                char *argv[] = {"/bin/dropbearkey", "-t", "ed25519",
+                                "-f", "/etc/dropbear/dropbear_ed25519_host_key", NULL};
+                execv("/bin/dropbearkey", argv);
+                _exit(1);
+            }
+            waitpid(kg, NULL, 0);
+        }
+    }
+    /* Launch dropbear: allow root login, no password required */
+    {
+        pid_t ssh = fork();
+        if (ssh == 0) {
+            char *argv[] = {"/bin/dropbear", "-F", "-E", "-B",
+                            "-r", "/etc/dropbear/dropbear_ed25519_host_key",
+                            "-p", "172.16.42.1:22", NULL};
+            execv("/bin/dropbear", argv);
+            _exit(1);
+        }
+    }
     feed_watchdog();
 
     /* Write welcome banner */
