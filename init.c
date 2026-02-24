@@ -178,6 +178,7 @@ int main(void) {
     mount("sysfs", "/sys", "sysfs", 0, "");
     mount("devtmpfs", "/dev", "devtmpfs", 0, "");
     mount("devpts", "/dev/pts", "devpts", 0, "newinstance,ptmxmode=0666");
+    symlink("/dev/pts/ptmx", "/dev/ptmx");
     mount("configfs", "/config", "configfs", 0, "");
     mount("tmpfs", "/tmp", "tmpfs", 0, "");
 
