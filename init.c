@@ -339,19 +339,19 @@ int main(void) {
 
     TRACE("chroot done");
 
-    /* Set up NixOS environment and exec systemd */
+    /* Set up minimal environment for NixOS init script */
     {
-        mkdir("/etc", 0755);
-        mkdir("/etc/nixos", 0755);
-        mkdir("/tmp", 01777);
         mkdir("/run", 0755);
         symlink("/nix/var/nix/profiles/system", "/run/current-system");
-        symlink("/nix/var/nix/profiles/system", "/run/booted-system");
 
-        TRACE("exec systemd");
+        TRACE("exec NixOS init");
 
-        char *argv[] = {"/run/current-system/systemd/lib/systemd/systemd",
-                        "--crash-shell", NULL};
+        /* Exec the NixOS init script — it handles:
+         * - /etc setup (symlinks, activation)
+         * - /bin/sh creation
+         * - running the activation script
+         * - exec'ing systemd */
+        char *argv[] = {"/nix/var/nix/profiles/system/init", NULL};
         char *envp[] = {
             "PATH=/run/current-system/sw/bin",
             "HOME=/root",
@@ -360,13 +360,7 @@ int main(void) {
         };
         execve(argv[0], argv, envp);
 
-        TRACE("systemd exec FAILED, trying NixOS init");
-
-        /* If systemd exec fails, try the NixOS init script */
-        char *argv2[] = {"/nix/var/nix/profiles/system/init", NULL};
-        execve(argv2[0], argv2, envp);
-
-        TRACE("ALL EXEC FAILED");
+        TRACE("NixOS init exec FAILED");
     }
 
     /* If exec fails, fall through to fallback */

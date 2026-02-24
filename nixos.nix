@@ -31,10 +31,14 @@
     settings = {
       PermitRootLogin = "yes";
       PermitEmptyPasswords = "yes";
+      UsePAM = false;
     };
   };
 
   users.users.root.hashedPassword = "";
+  users.users.root.openssh.authorizedKeys.keys = [
+    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHq3+wnFxatI5KH8IJ4Y6/JiRdHPb7SnLUuI5YfOdzLJDIjqZ5abyd7eDDrurVtHsTex7ya1E12yy8L7VPVmtV4= lass@xerxes"
+  ];
   users.mutableUsers = false;
   security.pam.services.sshd.allowNullPassword = true;
 
@@ -93,6 +97,9 @@
       '';
     };
   };
+
+  # Persistent journal for debugging
+  services.journald.storage = "persistent";
 
   system.stateVersion = "25.05";
 }

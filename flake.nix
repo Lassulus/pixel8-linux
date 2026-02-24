@@ -22,6 +22,11 @@
         initramfs = pkgs.callPackage ./initramfs.nix { };
         boot-img = pkgs.callPackage ./boot-img.nix { };
         flash = pkgs.callPackage ./flash.nix { };
+        rootfs = pkgs.callPackage ./rootfs.nix {
+          nixos = nixpkgs.lib.nixosSystem {
+            modules = [ ./nixos.nix ];
+          };
+        };
         default = pkgs.callPackage ./boot-img.nix { };
       });
 
