@@ -32,15 +32,16 @@ pkgs.runCommand "pixel8-rootfs.img" {
   fileCount=$(find "$root" | wc -l)
   dirSize=$(du -sb "$root" | cut -f1)
 
-  # Add 500MB headroom for runtime data (logs, state, etc)
-  imgSize=$(( dirSize + 524288000 ))
+  # 1GB headroom - resize2fs on first boot expands to full partition
+  imgSize=$(( dirSize + 1073741824 ))
   # Round up to 4K block alignment (required by fastboot)
   imgSize=$(( (imgSize + 4095) / 4096 * 4096 ))
   inodeCount=$(( fileCount * 150 / 100 ))
 
   echo "Files: $fileCount, Size: $((dirSize / 1048576))MB, Image: $((imgSize / 1048576))MB, Inodes: $inodeCount"
 
-  # Create the ext2 image using fakeroot so all files appear owned by root:root
+  # Create the ext4 image using fakeroot so all files appear owned by root:root
+  # ext4 (not ext2) required for online resize2fs support
   truncate -s "$imgSize" $out
-  fakeroot -- mkfs.ext2 -N "$inodeCount" -d "$root" -L nixos $out
+  fakeroot -- mkfs.ext4 -N "$inodeCount" -d "$root" -L nixos -O ^metadata_csum_seed $out
 ''

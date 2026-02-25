@@ -280,7 +280,7 @@ int main(void) {
 
     /* Mount root filesystem (userdata partition with NixOS) */
     mkdir("/mnt", 0755);
-    if (mount("/dev/sda34", "/mnt", "ext2", 0, "") != 0) {
+    if (mount("/dev/sda34", "/mnt", "ext4", 0, "") != 0) {
         /* If NixOS root fails, fall back to busybox shell */
         goto fallback;
     }
