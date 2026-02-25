@@ -31,6 +31,8 @@
 #include <sys/wait.h>
 #include <sys/ioctl.h>
 #include <sys/sysmacros.h>
+#include <sys/mman.h>
+#include <stdint.h>
 
 /* --- Watchdog --- */
 static int wd_fd = -1;
@@ -343,6 +345,11 @@ int main(void) {
     {
         mkdir("/run", 0755);
         symlink("/nix/var/nix/profiles/system", "/run/current-system");
+
+        /* Keep wd_fd open across exec. systemd will close it (unknown fd),
+         * which triggers NOWAYOUT countdown (~60s). watchdog-feeder systemd
+         * service then opens /dev/watchdog (now available) and feeds it. */
+        feed_watchdog();
 
         TRACE("exec NixOS init");
 
