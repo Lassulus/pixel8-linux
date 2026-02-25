@@ -13,8 +13,18 @@ in
   nixpkgs.hostPlatform = "aarch64-linux";
 
   boot.loader.grub.enable = false;
-  boot.isContainer = true;
+  # NOT boot.isContainer — that exports container=systemd-nspawn which
+  # makes systemd skip the hardware watchdog!
   boot.kernel.enable = false;
+  boot.initrd.enable = false;
+
+  # Our init.c mounts /dev (tmpfs), /proc, /sys, /run, /dev/pts, /dev/shm.
+  # Override specialFileSystems to avoid the activation script remounting
+  # them (especially devtmpfs which isn't available on this kernel).
+  boot.specialFileSystems."/dev".fsType = lib.mkForce "tmpfs";
+  boot.specialFileSystems."/dev".options = lib.mkForce [
+    "nosuid" "strictatime" "mode=755" "size=4m"
+  ];
 
   fileSystems."/" = {
     device = "/dev/sda34";
@@ -44,11 +54,13 @@ in
 
   services.openssh = {
     enable = true;
+    startWhenNeeded = true;
     settings = {
       PermitRootLogin = "yes";
       UsePAM = false;
     };
   };
+
 
   users.users.root = {
     password = "default";
@@ -144,7 +156,8 @@ in
   systemd.settings.Manager = {
     DefaultTimeoutStartSec = "infinity";
     DefaultTimeoutStopSec = "30s";
-    RuntimeWatchdogSec = "0"; # watchdog-wrapper child feeds it
+    RuntimeWatchdogSec = "30";
+    WatchdogDevice = "/dev/watchdog";
   };
 
   # Disable services that might fail and cause reboot
@@ -183,78 +196,7 @@ in
     };
   };
 
-  # Phosh mobile desktop
-  services.xserver.desktopManager.phosh = {
-    enable = true;
-    user = "whoever";
-    group = "users";
-  };
-
-  # Kernel has no CONFIG_VT — override phosh to not use tty
-  systemd.services.phosh.serviceConfig = {
-    StandardInput = lib.mkForce "null";
-    TTYPath = lib.mkForce "";
-    TTYReset = lib.mkForce false;
-    TTYVHangup = lib.mkForce false;
-    TTYVTDisallocate = lib.mkForce false;
-    UtmpIdentifier = lib.mkForce "";
-    UtmpMode = lib.mkForce "";
-  };
-  systemd.services.phosh.after = lib.mkForce [ "graphical.target" ];
-  systemd.services.phosh.conflicts = lib.mkForce [];
-
-  # DRM display setup - force connector detect and create device nodes
-  systemd.services.drm-setup = {
-    description = "Set up DRM display devices";
-    wantedBy = [ "multi-user.target" ];
-    before = [ "display-manager.service" ];
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-      ExecStart = pkgs.writeShellScript "drm-setup" ''
-        # Create DRM device nodes if missing
-        [ -e /dev/dri/card0 ] || {
-          mkdir -p /dev/dri
-          mknod /dev/dri/card0 c 226 0
-          mknod /dev/dri/renderD128 c 226 128
-          chmod 666 /dev/dri/card0 /dev/dri/renderD128
-        }
-        # Force connector detection
-        echo detect > /sys/class/drm/card0-DSI-1/status 2>/dev/null || true
-
-        # Create VT/tty devices needed by phosh
-        [ -e /dev/tty0 ] || mknod /dev/tty0 c 4 0
-        [ -e /dev/tty1 ] || mknod /dev/tty1 c 4 1
-        [ -e /dev/tty2 ] || mknod /dev/tty2 c 4 2
-        chmod 620 /dev/tty[012]
-
-        # Create input device nodes if missing
-        for i in 0 1 2 3 4 5 6 7; do
-          [ -e /dev/input/event$i ] || {
-            mkdir -p /dev/input
-            mknod /dev/input/event$i c 13 $((64 + i))
-          }
-        done
-        chmod 660 /dev/input/event* 2>/dev/null || true
-      '';
-    };
-  };
-
-  # Kernel lacks CONFIG_TMPFS_XATTR — replace the tmpfs wrappers mount with
-  # a bind mount from ext4 root. Override the full list (wrappers + shutdown ramfs).
-  systemd.mounts = lib.mkForce [
-    {
-      where = "/run/wrappers";
-      what = "/var/lib/wrappers";
-      options = "bind";
-    }
-    {
-      what = "tmpfs";
-      where = "/run/initramfs";
-      type = "tmpfs";
-      options = "mode=0700";
-    }
-  ];
+  # DRM, Phosh, wrappers mount — disabled until boot is reliable
 
   # Don't start services that need hardware we might not have
   networking.firewall.enable = false;
