@@ -31,9 +31,10 @@ stdenvNoCC.mkDerivation {
     # Cross-compile our static init binary
     aarch64-unknown-linux-musl-gcc -static -Os -o init ${./init.c}
 
-    # Cross-compile showlogo and reboot-to-bootloader helper
+    # Cross-compile showlogo, reboot-to-bootloader, and watchdog wrapper
     aarch64-unknown-linux-musl-gcc -static -Os -lm -o showlogo ${./showlogo.c}
     aarch64-unknown-linux-musl-gcc -static -Os -o reboot-bootloader ${./reboot_bl.c}
+    aarch64-unknown-linux-musl-gcc -static -Os -o watchdog-wrapper ${./watchdog-wrapper.c}
 
     # Create overlay directory structure
     mkdir -p overlay/bin
@@ -49,6 +50,10 @@ stdenvNoCC.mkDerivation {
     # Display logo binary
     cp showlogo overlay/bin/showlogo
     chmod 755 overlay/bin/showlogo
+
+    # Watchdog wrapper — forks feeder child then exec's real init
+    cp watchdog-wrapper overlay/watchdog-wrapper
+    chmod 755 overlay/watchdog-wrapper
 
     # Reboot to bootloader/fastboot
     cp reboot-bootloader overlay/bin/reboot-bootloader

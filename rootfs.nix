@@ -27,6 +27,7 @@ pkgs.runCommand "pixel8-rootfs.img" {
   # NixOS init script and activation will populate /etc
   mkdir -p "$root/dev" "$root/proc" "$root/sys" "$root/tmp" "$root/run"
   mkdir -p "$root/var/log" "$root/etc" "$root/root"
+  mkdir -p "$root/var/lib/wrappers"
 
   # Count files and calculate sizes
   fileCount=$(find "$root" | wc -l)

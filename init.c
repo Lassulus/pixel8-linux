@@ -330,6 +330,22 @@ int main(void) {
     /* /run/current-system symlink needed by NixOS init */
     symlink("/nix/var/nix/profiles/system", "/mnt/run/current-system");
 
+    /* Copy watchdog-wrapper to new root (it's in initramfs, not rootfs) */
+    {
+        int src = open("/watchdog-wrapper", O_RDONLY);
+        if (src >= 0) {
+            int dst = open("/mnt/watchdog-wrapper", O_WRONLY|O_CREAT|O_TRUNC, 0755);
+            if (dst >= 0) {
+                char buf[4096];
+                ssize_t n;
+                while ((n = read(src, buf, sizeof(buf))) > 0)
+                    write(dst, buf, n);
+                close(dst);
+            }
+            close(src);
+        }
+    }
+
     feed_watchdog();
 
     /* switch_root for initramfs/rootfs */
@@ -346,19 +362,18 @@ int main(void) {
         mkdir("/run", 0755);
         symlink("/nix/var/nix/profiles/system", "/run/current-system");
 
-        /* Keep wd_fd open across exec. systemd will close it (unknown fd),
-         * which triggers NOWAYOUT countdown (~60s). watchdog-feeder systemd
-         * service then opens /dev/watchdog (now available) and feeds it. */
+        /* Feed one last time, then exec the watchdog wrapper which forks
+         * a feeder child before exec'ing NixOS init. The child keeps
+         * /dev/watchdog alive during NixOS activation.
+         * RuntimeWatchdogSec=0 so systemd won't try to open /dev/watchdog. */
         feed_watchdog();
 
-        TRACE("exec NixOS init");
+        TRACE("exec watchdog wrapper -> NixOS init");
 
-        /* Exec the NixOS init script — it handles:
-         * - /etc setup (symlinks, activation)
-         * - /bin/sh creation
-         * - running the activation script
-         * - exec'ing systemd */
-        char *argv[] = {"/nix/var/nix/profiles/system/init", NULL};
+        char wd_fd_str[16];
+        snprintf(wd_fd_str, sizeof(wd_fd_str), "%d", wd_fd);
+        char *argv[] = {"/watchdog-wrapper", wd_fd_str,
+                        "/nix/var/nix/profiles/system/init", NULL};
         char *envp[] = {
             "PATH=/run/current-system/sw/bin",
             "HOME=/root",
@@ -366,6 +381,11 @@ int main(void) {
             NULL
         };
         execve(argv[0], argv, envp);
+
+        /* Fallback: try without wrapper */
+        TRACE("wrapper exec failed, trying direct");
+        char *argv2[] = {"/nix/var/nix/profiles/system/init", NULL};
+        execve(argv2[0], argv2, envp);
 
         TRACE("NixOS init exec FAILED");
     }

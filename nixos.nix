@@ -18,7 +18,7 @@ in
 
   fileSystems."/" = {
     device = "/dev/sda34";
-    fsType = "ext2";
+    fsType = "ext4";
   };
 
   fileSystems."/config" = {
@@ -46,17 +46,34 @@ in
     enable = true;
     settings = {
       PermitRootLogin = "yes";
-      PermitEmptyPasswords = "yes";
       UsePAM = false;
     };
   };
 
-  users.users.root.hashedPassword = "";
-  users.users.root.openssh.authorizedKeys.keys = [
-    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHq3+wnFxatI5KH8IJ4Y6/JiRdHPb7SnLUuI5YfOdzLJDIjqZ5abyd7eDDrurVtHsTex7ya1E12yy8L7VPVmtV4= lass@xerxes"
-  ];
+  users.users.root = {
+    password = "default";
+    openssh.authorizedKeys.keys = [
+      "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHq3+wnFxatI5KH8IJ4Y6/JiRdHPb7SnLUuI5YfOdzLJDIjqZ5abyd7eDDrurVtHsTex7ya1E12yy8L7VPVmtV4= lass@xerxes"
+    ];
+  };
+  users.users.whoever = {
+    password = "0000";
+    isNormalUser = true;
+    extraGroups = [
+      "feedbackd"
+      "networkmanager"
+      "input"
+      "lp"
+      "wheel"
+      "dialout"
+      "kvm"
+      "plugdev"
+      "audio"
+      "pipewire"
+      "video"
+    ];
+  };
   users.mutableUsers = false;
-  security.pam.services.sshd.allowNullPassword = true;
 
   # WiFi support
   networking.networkmanager.enable = true;
@@ -127,8 +144,7 @@ in
   systemd.settings.Manager = {
     DefaultTimeoutStartSec = "infinity";
     DefaultTimeoutStopSec = "30s";
-    RuntimeWatchdogSec = "30";
-    WatchdogDevice = "/dev/watchdog";
+    RuntimeWatchdogSec = "0"; # watchdog-wrapper child feeds it
   };
 
   # Disable services that might fail and cause reboot
@@ -166,6 +182,79 @@ in
       ExecStartPost = "${pkgs.coreutils}/bin/touch /var/lib/.rootfs-resized";
     };
   };
+
+  # Phosh mobile desktop
+  services.xserver.desktopManager.phosh = {
+    enable = true;
+    user = "whoever";
+    group = "users";
+  };
+
+  # Kernel has no CONFIG_VT — override phosh to not use tty
+  systemd.services.phosh.serviceConfig = {
+    StandardInput = lib.mkForce "null";
+    TTYPath = lib.mkForce "";
+    TTYReset = lib.mkForce false;
+    TTYVHangup = lib.mkForce false;
+    TTYVTDisallocate = lib.mkForce false;
+    UtmpIdentifier = lib.mkForce "";
+    UtmpMode = lib.mkForce "";
+  };
+  systemd.services.phosh.after = lib.mkForce [ "graphical.target" ];
+  systemd.services.phosh.conflicts = lib.mkForce [];
+
+  # DRM display setup - force connector detect and create device nodes
+  systemd.services.drm-setup = {
+    description = "Set up DRM display devices";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "display-manager.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = pkgs.writeShellScript "drm-setup" ''
+        # Create DRM device nodes if missing
+        [ -e /dev/dri/card0 ] || {
+          mkdir -p /dev/dri
+          mknod /dev/dri/card0 c 226 0
+          mknod /dev/dri/renderD128 c 226 128
+          chmod 666 /dev/dri/card0 /dev/dri/renderD128
+        }
+        # Force connector detection
+        echo detect > /sys/class/drm/card0-DSI-1/status 2>/dev/null || true
+
+        # Create VT/tty devices needed by phosh
+        [ -e /dev/tty0 ] || mknod /dev/tty0 c 4 0
+        [ -e /dev/tty1 ] || mknod /dev/tty1 c 4 1
+        [ -e /dev/tty2 ] || mknod /dev/tty2 c 4 2
+        chmod 620 /dev/tty[012]
+
+        # Create input device nodes if missing
+        for i in 0 1 2 3 4 5 6 7; do
+          [ -e /dev/input/event$i ] || {
+            mkdir -p /dev/input
+            mknod /dev/input/event$i c 13 $((64 + i))
+          }
+        done
+        chmod 660 /dev/input/event* 2>/dev/null || true
+      '';
+    };
+  };
+
+  # Kernel lacks CONFIG_TMPFS_XATTR — replace the tmpfs wrappers mount with
+  # a bind mount from ext4 root. Override the full list (wrappers + shutdown ramfs).
+  systemd.mounts = lib.mkForce [
+    {
+      where = "/run/wrappers";
+      what = "/var/lib/wrappers";
+      options = "bind";
+    }
+    {
+      what = "tmpfs";
+      where = "/run/initramfs";
+      type = "tmpfs";
+      options = "mode=0700";
+    }
+  ];
 
   # Don't start services that need hardware we might not have
   networking.firewall.enable = false;
