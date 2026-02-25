@@ -127,27 +127,8 @@ in
   systemd.settings.Manager = {
     DefaultTimeoutStartSec = "infinity";
     DefaultTimeoutStopSec = "30s";
-    RuntimeWatchdogSec = "0"; # Don't open /dev/watchdog; watchdog-feeder handles it
-  };
-
-  # Feed hardware watchdog. init keeps /dev/watchdog open across exec,
-  # but systemd closes inherited fds. After systemd closes it,
-  # /dev/watchdog becomes available and this service opens it.
-  systemd.services.watchdog-feeder = {
-    description = "Feed hardware watchdog";
-    wantedBy = [ "multi-user.target" ];
-    serviceConfig = {
-      Type = "simple";
-      ExecStart = pkgs.writeShellScript "watchdog-feeder" ''
-        exec 3>/dev/watchdog
-        while true; do
-          echo -n 1 >&3
-          sleep 10
-        done
-      '';
-      Restart = "always";
-      RestartSec = "2";
-    };
+    RuntimeWatchdogSec = "30";
+    WatchdogDevice = "/dev/watchdog";
   };
 
   # Disable services that might fail and cause reboot
