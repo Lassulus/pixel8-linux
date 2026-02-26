@@ -193,6 +193,16 @@ int main(void) {
     mount("selinuxfs", "/sys/fs/selinux", "selinuxfs", 0, "");
     write_file("/sys/fs/selinux/enforce", "0");
 
+    /* Set firmware loading timeout to 1s (default 60s blocks boot when
+       bcmdhd4398.ko requests firmware before /lib/firmware is populated) */
+    write_file("/sys/class/firmware/timeout", "1");
+
+    /* Create /vendor/firmware pointing to /lib/firmware.
+       Kernel cmdline has firmware_class.path=/vendor/firmware — without this,
+       all firmware requests block until timeout. */
+    mkdir("/vendor", 0755);
+    symlink("/lib/firmware", "/vendor/firmware");
+
     /* Parse kernel cmdline for module options */
     parse_cmdline();
 
@@ -260,7 +270,7 @@ int main(void) {
             write_file("/sys/devices/virtual/goog_touch_interface/gti.0/offload_enabled", "0");
             write_file("/sys/devices/virtual/goog_touch_interface/gti.0/v4l2_enabled", "0");
             write_file("/sys/devices/virtual/goog_touch_interface/gti.0/force_active", "1");
-            PRINT("Touch offload disabled, events via input subsystem\n");
+            /* Touch offload disabled, events via input subsystem */
             break;
         }
         feed_watchdog();
@@ -399,6 +409,10 @@ int main(void) {
     chdir("/");
 
     TRACE("chroot done");
+
+    /* Re-create /vendor/firmware symlink after chroot (needed for wifi firmware loading) */
+    mkdir("/vendor", 0755);
+    symlink("/lib/firmware", "/vendor/firmware");
 
     /* Set up usb0 networking */
     {

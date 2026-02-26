@@ -93,7 +93,7 @@ in
   # WiFi support
   networking.networkmanager.enable = true;
   networking.networkmanager.wifi.backend = "wpa_supplicant";
-  networking.networkmanager.unmanaged = [ "usb0" ];
+  networking.networkmanager.unmanaged = [ "usb0" "wlan0" "wlan1" "aware_nmi0" ];
 
   # WiFi modules and firmware loading service
   systemd.services.wifi-modules = {
@@ -103,6 +103,7 @@ in
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
+      TimeoutStartSec = 30;
       ExecStart = pkgs.writeShellScript "load-wifi-modules" ''
         # Set up firmware where the kernel can find it
         mkdir -p /lib/firmware
@@ -125,8 +126,35 @@ in
     };
   };
 
+  # WiFi connection (wpa_supplicant + dhcpcd, NM unmanaged)
+  systemd.services.wifi-connect = {
+    description = "Connect WiFi via wpa_supplicant";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "wifi-modules.service" ];
+    requires = [ "wifi-modules.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = pkgs.writeShellScript "wifi-connect" ''
+        sleep 2
+        cat > /tmp/wpa.conf << 'WPA'
+        ctrl_interface=/run/wpa_supplicant
+        network={
+            ssid="Genki_5GHz"
+            psk="gamansaman42"
+            key_mgmt=WPA-PSK
+        }
+        WPA
+        ${pkgs.wpa_supplicant}/bin/wpa_supplicant -B -i wlan0 -c /tmp/wpa.conf
+        sleep 5
+        # Get IP
+        ip addr add 192.168.1.151/24 dev wlan0 2>/dev/null || true
+        ip route add default via 192.168.1.1 dev wlan0 2>/dev/null || true
+      '';
+    };
+  };
+
   # WiFi firmware
-  hardware.enableRedistributableFirmware = false;
   hardware.firmware = [
     wifiFirmware
     (pkgs.stdenvNoCC.mkDerivation {

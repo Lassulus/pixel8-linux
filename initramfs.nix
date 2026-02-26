@@ -92,6 +92,16 @@ stdenvNoCC.mkDerivation {
     cp ${./firmware/touch/goodix_firmware_bigsurf.bin} overlay/lib/firmware/goodix_firmware_bigsurf.bin
     cp ${./firmware/touch/goodix_test_limits_bigsurf.csv} overlay/lib/firmware/goodix_test_limits_bigsurf.csv
 
+    # WiFi firmware — only essential d0/ROW files (~2.1MB vs ~13MB for all)
+    cp ${./firmware/wifi/fw_bcmdhd.bin_4398_d0} overlay/lib/firmware/fw_bcmdhd.bin_4398_d0
+    cp ${./firmware/wifi/bcmdhd.cal_ROW} overlay/lib/firmware/bcmdhd.cal_ROW
+    cp ${./firmware/wifi/bcmdhd_clm.blob_4398_d0} overlay/lib/firmware/bcmdhd_clm.blob_4398_d0
+    cp ${./firmware/wifi/bcmdhd_txcap.blob_4398_d0} overlay/lib/firmware/bcmdhd_txcap.blob_4398_d0
+    ln -sf fw_bcmdhd.bin_4398_d0 overlay/lib/firmware/fw_bcmdhd.bin
+    ln -sf bcmdhd.cal_ROW overlay/lib/firmware/bcmdhd.cal
+    ln -sf bcmdhd_clm.blob_4398_d0 overlay/lib/firmware/bcmdhd_clm.blob
+    ln -sf bcmdhd_txcap.blob_4398_d0 overlay/lib/firmware/bcmdhd_txcap.blob
+
     # Create CPIO archive (overlay only, concatenated with stock ramdisk later)
     (cd overlay && find . | sort | cpio -o -H newc --quiet) > overlay.cpio
     lz4 -l -9 overlay.cpio overlay.cpio.lz4
