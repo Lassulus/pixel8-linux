@@ -254,6 +254,19 @@ int main(void) {
         }
     }
 
+    /* Disable touch offload — events go to v4l2 instead of input by default */
+    for (int t = 0; t < 10; t++) {
+        if (access("/sys/devices/virtual/goog_touch_interface/gti.0/offload_enabled", F_OK) == 0) {
+            write_file("/sys/devices/virtual/goog_touch_interface/gti.0/offload_enabled", "0");
+            write_file("/sys/devices/virtual/goog_touch_interface/gti.0/v4l2_enabled", "0");
+            write_file("/sys/devices/virtual/goog_touch_interface/gti.0/force_active", "1");
+            PRINT("Touch offload disabled, events via input subsystem\n");
+            break;
+        }
+        feed_watchdog();
+        usleep(200000);
+    }
+
     /* Wait for UDC (USB Device Controller) to appear */
     char udc[64] = {0};
     for (int t = 0; t < 30; t++) {

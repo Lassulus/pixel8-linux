@@ -126,7 +126,20 @@ in
   };
 
   # WiFi firmware
-  hardware.firmware = [ wifiFirmware ];
+  hardware.enableRedistributableFirmware = false;
+  hardware.firmware = [
+    wifiFirmware
+    (pkgs.stdenvNoCC.mkDerivation {
+      name = "goodix-firmware";
+      dontUnpack = true;
+      compressFirmware = false;
+      installPhase = ''
+        mkdir -p $out/lib/firmware
+        cp ${./firmware/touch/goodix_firmware_bigsurf.bin} $out/lib/firmware/
+        cp ${./firmware/touch/goodix_test_limits_bigsurf.csv} $out/lib/firmware/
+      '';
+    })
+  ];
 
   environment.systemPackages = with pkgs; [
     vim
@@ -253,6 +266,22 @@ in
     WLR_RENDERER = "pixman";
     LIBSEAT_BACKEND = "noop";
   };
+
+  # Disable screen blanking (no input means no way to wake up)
+  services.xserver.desktopManager.phosh.phocConfig = {
+    xwayland = "false";
+    outputs."DSI-1" = {
+      scale = 2;
+    };
+  };
+  # Prevent GNOME idle/blanking
+  programs.dconf.enable = true;
+  programs.dconf.profiles.user.databases = [{
+    settings."org/gnome/desktop/session".idle-delay = lib.gvariant.mkUint32 0;
+    settings."org/gnome/desktop/screensaver".lock-enabled = false;
+    settings."org/gnome/settings-daemon/plugins/power".sleep-inactive-ac-type = "nothing";
+    settings."org/gnome/settings-daemon/plugins/power".sleep-inactive-battery-type = "nothing";
+  }];
   systemd.services.phosh.unitConfig = {
     StartLimitBurst = 3;
     StartLimitIntervalSec = 60;
