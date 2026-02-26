@@ -231,6 +231,29 @@ int main(void) {
     }
     feed_watchdog();
 
+    /* Load additional modules not in modules.load (vendor_dlkm touch drivers) */
+    {
+        static const char *extra_mods[] = {
+            "/lib/modules/heatmap.ko",
+            "/lib/modules/goog_touch_interface.ko",
+            "/lib/modules/goodix_brl_touch.ko",
+            NULL
+        };
+        for (int pass = 0; pass < 3; pass++) {
+            int loaded = 0;
+            for (int i = 0; extra_mods[i]; i++) {
+                int mfd = open(extra_mods[i], O_RDONLY);
+                if (mfd >= 0) {
+                    if (syscall(SYS_finit_module, mfd, "", 0) == 0)
+                        loaded++;
+                    close(mfd);
+                }
+            }
+            feed_watchdog();
+            if (loaded == 0) break;
+        }
+    }
+
     /* Wait for UDC (USB Device Controller) to appear */
     char udc[64] = {0};
     for (int t = 0; t < 30; t++) {

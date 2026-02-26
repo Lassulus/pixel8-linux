@@ -81,6 +81,17 @@ stdenvNoCC.mkDerivation {
     chmod 700 overlay/root overlay/root/.ssh
     chmod 600 overlay/root/.ssh/authorized_keys
 
+    # Touch screen modules (from vendor_dlkm, same signing key as kernel)
+    mkdir -p overlay/lib/modules
+    cp ${./firmware/modules/heatmap.ko} overlay/lib/modules/heatmap.ko
+    cp ${./firmware/modules/goog_touch_interface.ko} overlay/lib/modules/goog_touch_interface.ko
+    cp ${./firmware/modules/goodix_brl_touch.ko} overlay/lib/modules/goodix_brl_touch.ko
+
+    # Touch screen firmware
+    mkdir -p overlay/lib/firmware
+    cp ${./firmware/touch/goodix_firmware_bigsurf.bin} overlay/lib/firmware/goodix_firmware_bigsurf.bin
+    cp ${./firmware/touch/goodix_test_limits_bigsurf.csv} overlay/lib/firmware/goodix_test_limits_bigsurf.csv
+
     # Create CPIO archive (overlay only, concatenated with stock ramdisk later)
     (cd overlay && find . | sort | cpio -o -H newc --quiet) > overlay.cpio
     lz4 -l -9 overlay.cpio overlay.cpio.lz4

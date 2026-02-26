@@ -241,12 +241,19 @@ in
     TTYReset = lib.mkForce false;
     TTYVHangup = lib.mkForce false;
     TTYVTDisallocate = lib.mkForce false;
+    # Limit restarts so crash loops don't kill the system
+    StartLimitBurst = lib.mkForce 3;
+    StartLimitIntervalSec = lib.mkForce 60;
   };
   # No Mali GPU driver — use pixman software rendering + noop seat
   systemd.services.phosh.environment = {
     WLR_BACKENDS = "drm";
     WLR_RENDERER = "pixman";
     LIBSEAT_BACKEND = "noop";
+  };
+  systemd.services.phosh.unitConfig = {
+    StartLimitBurst = 3;
+    StartLimitIntervalSec = 60;
   };
 
   # Don't start services that need hardware we might not have
