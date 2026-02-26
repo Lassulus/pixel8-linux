@@ -54,7 +54,6 @@ in
 
   services.openssh = {
     enable = true;
-    startWhenNeeded = true;
     settings = {
       PermitRootLogin = "yes";
       UsePAM = false;
@@ -64,6 +63,7 @@ in
 
   users.users.root = {
     password = "default";
+    extraGroups = [ "inet" "inet_raw" ];
     openssh.authorizedKeys.keys = [
       "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHq3+wnFxatI5KH8IJ4Y6/JiRdHPb7SnLUuI5YfOdzLJDIjqZ5abyd7eDDrurVtHsTex7ya1E12yy8L7VPVmtV4= lass@xerxes"
     ];
@@ -83,6 +83,8 @@ in
       "audio"
       "pipewire"
       "video"
+      "inet"
+      "inet_raw"
     ];
   };
   users.mutableUsers = false;
@@ -196,7 +198,34 @@ in
     };
   };
 
-  # DRM, Phosh, wrappers mount — disabled until boot is reliable
+  # Android kernel CONFIG_ANDROID_PARANOID_NETWORK requires specific groups
+  # for network access: 3003=AID_INET, 3004=AID_NET_RAW
+  users.groups.inet = { gid = 3003; };
+  users.groups.inet_raw = { gid = 3004; };
+
+  # Make ping setgid inet_raw so it can create raw sockets
+  security.wrappers.ping = {
+    owner = "root";
+    group = "inet_raw";
+    setuid = true;
+    setgid = true;
+    source = "${pkgs.iputils}/bin/ping";
+  };
+
+  # Kernel lacks CONFIG_TMPFS_XATTR — setcap/getxattr fails on tmpfs.
+  # Override wrappers mount to bind-mount from ext4 which supports xattr.
+  systemd.units."run-wrappers.mount".text = lib.mkForce ''
+    [Unit]
+    Description=Wrappers Directory (bind mount from ext4 for xattr support)
+    DefaultDependencies=no
+    Before=local-fs.target
+    ConditionPathIsDirectory=/var/lib/wrappers
+
+    [Mount]
+    What=/var/lib/wrappers
+    Where=/run/wrappers
+    Options=bind
+  '';
 
   # Don't start services that need hardware we might not have
   networking.firewall.enable = false;
