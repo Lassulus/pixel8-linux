@@ -442,6 +442,12 @@ int main(void) {
     mkdir("/dev/dri", 0755);
     mknod("/dev/dri/card0", S_IFCHR | 0666, makedev(226, 0));
     mknod("/dev/dri/renderD128", S_IFCHR | 0666, makedev(226, 128));
+    /* Input devices (touchscreen, buttons) */
+    mkdir("/dev/input", 0755);
+    mknod("/dev/input/event0", S_IFCHR | 0666, makedev(13, 64));
+    mknod("/dev/input/event1", S_IFCHR | 0666, makedev(13, 65));
+    mknod("/dev/input/event2", S_IFCHR | 0666, makedev(13, 66));
+    mknod("/dev/input/event3", S_IFCHR | 0666, makedev(13, 67));
     /* Block device for rootfs */
     mknod("/dev/sda34", S_IFBLK | 0660, makedev(259, 18));
     /* devpts for pty support */

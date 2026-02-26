@@ -66,6 +66,7 @@ in
     extraGroups = [ "inet" "inet_raw" ];
     openssh.authorizedKeys.keys = [
       "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHq3+wnFxatI5KH8IJ4Y6/JiRdHPb7SnLUuI5YfOdzLJDIjqZ5abyd7eDDrurVtHsTex7ya1E12yy8L7VPVmtV4= lass@xerxes"
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAtCjsgp0N2z/kDbpaXMOnqE0JF3wWiUSFwyVqbrHCTW pixel8-local"
     ];
   };
   users.users.whoever = {
@@ -227,12 +228,13 @@ in
     Options=bind
   '';
 
-  # Phosh mobile desktop
+  # Phosh mobile desktop (not auto-started — start with: systemctl start phosh)
   services.xserver.desktopManager.phosh = {
     enable = true;
     user = "whoever";
     group = "users";
   };
+  systemd.services.phosh.wantedBy = lib.mkForce [];
 
   # No CONFIG_VT — /dev/tty1 doesn't exist
   systemd.services.phosh.serviceConfig = {
