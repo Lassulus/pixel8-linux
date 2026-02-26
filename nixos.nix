@@ -275,8 +275,6 @@ in
     user = "whoever";
     group = "users";
   };
-  systemd.services.phosh.wantedBy = lib.mkForce [];
-
   # No CONFIG_VT — /dev/tty1 doesn't exist
   systemd.services.phosh.serviceConfig = {
     StandardInput = lib.mkForce "null";
@@ -284,9 +282,6 @@ in
     TTYReset = lib.mkForce false;
     TTYVHangup = lib.mkForce false;
     TTYVTDisallocate = lib.mkForce false;
-    # Limit restarts so crash loops don't kill the system
-    StartLimitBurst = lib.mkForce 3;
-    StartLimitIntervalSec = lib.mkForce 60;
   };
   # udev: tag input event devices with "seat" so libinput can find them
   services.udev.extraRules = ''
