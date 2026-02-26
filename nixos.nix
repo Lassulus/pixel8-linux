@@ -3,6 +3,7 @@
 
 let
   wifiFirmware = pkgs.callPackage ./wifi-firmware.nix {};
+
 in
 
 {
@@ -62,7 +63,7 @@ in
 
 
   users.users.root = {
-    password = "default";
+    password = "1234";
     extraGroups = [ "inet" "inet_raw" ];
     openssh.authorizedKeys.keys = [
       "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHq3+wnFxatI5KH8IJ4Y6/JiRdHPb7SnLUuI5YfOdzLJDIjqZ5abyd7eDDrurVtHsTex7ya1E12yy8L7VPVmtV4= lass@xerxes"
@@ -275,6 +276,23 @@ in
     user = "whoever";
     group = "users";
   };
+
+  # Patch wlroots to use ABGR8888 instead of ARGB8888 — the Pixel 8's
+  # exynos DRM/DSI panel has swapped R/B channels
+  nixpkgs.overlays = [
+    (final: prev: {
+      wlroots_0_19 = prev.wlroots_0_19.overrideAttrs (old: {
+        postPatch = (old.postPatch or "") + ''
+          substituteInPlace backend/drm/renderer.c \
+            --replace-fail 'uint32_t format = DRM_FORMAT_ARGB8888;' \
+                           'uint32_t format = DRM_FORMAT_ABGR8888;'
+          substituteInPlace types/output/output.c \
+            --replace-fail '.render_format = DRM_FORMAT_XRGB8888,' \
+                           '.render_format = DRM_FORMAT_XBGR8888,'
+        '';
+      });
+    })
+  ];
   # No CONFIG_VT — /dev/tty1 doesn't exist
   systemd.services.phosh.serviceConfig = {
     StandardInput = lib.mkForce "null";
