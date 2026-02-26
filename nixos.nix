@@ -227,6 +227,28 @@ in
     Options=bind
   '';
 
+  # Phosh mobile desktop
+  services.xserver.desktopManager.phosh = {
+    enable = true;
+    user = "whoever";
+    group = "users";
+  };
+
+  # No CONFIG_VT — /dev/tty1 doesn't exist
+  systemd.services.phosh.serviceConfig = {
+    StandardInput = lib.mkForce "null";
+    TTYPath = lib.mkForce "";
+    TTYReset = lib.mkForce false;
+    TTYVHangup = lib.mkForce false;
+    TTYVTDisallocate = lib.mkForce false;
+  };
+  # No Mali GPU driver — use pixman software rendering + noop seat
+  systemd.services.phosh.environment = {
+    WLR_BACKENDS = "drm";
+    WLR_RENDERER = "pixman";
+    LIBSEAT_BACKEND = "noop";
+  };
+
   # Don't start services that need hardware we might not have
   networking.firewall.enable = false;
 
