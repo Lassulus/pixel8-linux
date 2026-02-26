@@ -260,12 +260,22 @@ in
     StartLimitBurst = lib.mkForce 3;
     StartLimitIntervalSec = lib.mkForce 60;
   };
-  # No Mali GPU driver — use pixman software rendering + noop seat
+  # udev: tag input event devices with "seat" so libinput can find them
+  services.udev.extraRules = ''
+    SUBSYSTEM=="input", KERNEL=="event*", TAG+="seat"
+    TAG=="seat", ENV{ID_SEAT}=="", ENV{ID_SEAT}="seat0"
+  '';
+
+  # No Mali GPU driver — use pixman software rendering
+  # SEATD_VTBOUND=0 makes libseat builtin backend work without CONFIG_VT
+  # Must run as root for builtin seatd to open /dev/input/* and /dev/dri/*
   systemd.services.phosh.environment = {
-    WLR_BACKENDS = "drm";
+    WLR_BACKENDS = "drm,libinput";
     WLR_RENDERER = "pixman";
-    LIBSEAT_BACKEND = "noop";
+    LIBSEAT_BACKEND = "builtin";
+    SEATD_VTBOUND = "0";
   };
+  systemd.services.phosh.serviceConfig.User = lib.mkForce "root";
 
   # Disable screen blanking (no input means no way to wake up)
   services.xserver.desktopManager.phosh.phocConfig = {
