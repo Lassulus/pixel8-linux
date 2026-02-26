@@ -127,31 +127,39 @@ in
     };
   };
 
-  # WiFi connection (wpa_supplicant + dhcpcd, NM unmanaged)
+  # WiFi connection (wpa_supplicant directly, NM can't handle bcmdhd4398)
   systemd.services.wifi-connect = {
     description = "Connect WiFi via wpa_supplicant";
     wantedBy = [ "multi-user.target" ];
     after = [ "wifi-modules.service" ];
     requires = [ "wifi-modules.service" ];
     serviceConfig = {
-      Type = "oneshot";
+      Type = "forking";
       RemainAfterExit = true;
       ExecStart = pkgs.writeShellScript "wifi-connect" ''
         sleep 2
         cat > /tmp/wpa.conf << 'WPA'
-        ctrl_interface=/run/wpa_supplicant
-        network={
-            ssid="Genki_5GHz"
-            psk="gamansaman42"
-            key_mgmt=WPA-PSK
-        }
-        WPA
+ctrl_interface=/run/wpa_supplicant
+update_config=1
+network={
+    ssid="Genki_5GHz"
+    psk="gamansaman42"
+    key_mgmt=WPA-PSK
+}
+WPA
         ${pkgs.wpa_supplicant}/bin/wpa_supplicant -B -i wlan0 -c /tmp/wpa.conf
-        sleep 5
-        # Get IP
-        ip addr add 192.168.1.151/24 dev wlan0 2>/dev/null || true
-        ip route add default via 192.168.1.1 dev wlan0 2>/dev/null || true
       '';
+      ExecStartPost = pkgs.writeShellScript "wifi-dhcp" ''
+        # Wait for association
+        for i in $(seq 1 15); do
+          if ${pkgs.iw}/bin/iw wlan0 link 2>/dev/null | grep -q "Connected"; then
+            break
+          fi
+          sleep 1
+        done
+        ${pkgs.dhcpcd}/bin/dhcpcd -w wlan0 2>/dev/null || true
+      '';
+      ExecStop = "${pkgs.coreutils}/bin/kill $(${pkgs.procps}/bin/pidof wpa_supplicant) 2>/dev/null || true";
     };
   };
 
@@ -177,6 +185,8 @@ in
     kmod
     iw
     wirelesstools
+    gnome-console  # terminal app for phosh
+    wpa_supplicant # wpa_cli for wifi management
   ];
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
